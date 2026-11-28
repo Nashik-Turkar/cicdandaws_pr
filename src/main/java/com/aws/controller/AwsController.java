@@ -10,7 +10,7 @@ public class AwsController {
 
     @GetMapping
     public String getAWSCall(){
-        return "AWS REST CALL";
+        return "Congratulations You Done Deployment using github action";
     }
 
 }
