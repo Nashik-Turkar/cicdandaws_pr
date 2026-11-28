@@ -77,15 +77,53 @@ jobs:
           aws s3 cp "$JAR_FILE" \
             "s3://${S3_BUCKET}/releases/app.jar"
 
+      
       - name: Deploy to EC2 using SSM
         env:
           S3_BUCKET: ${{ vars.S3_BUCKET }}
           EC2_INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
         run: |
+          DEPLOY_SCRIPT=$(cat <<EOF
+          set -e
+
+          echo "Downloading application from S3..."
+
+          aws s3 cp \
+            s3://${S3_BUCKET}/releases/app.jar \
+            /tmp/app.jar
+
+          echo "Installing application..."
+
+          install -o ubuntu -g ubuntu -m 0644 \
+            /tmp/app.jar /opt/myapp/app.jar
+
+          echo "Restarting Spring Boot..."
+
+          systemctl restart myapp
+
+          for i in {1..30}; do
+            if systemctl is-active --quiet myapp; then
+              echo "Spring Boot is running!"
+              systemctl status myapp --no-pager
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "Application failed to start."
+          systemctl status myapp --no-pager || true
+          journalctl -u myapp -n 80 --no-pager || true
+          exit 1
+          EOF
+          )
+
+          PARAMETERS=$(jq -n --arg script "$DEPLOY_SCRIPT" \
+            '{commands: [$script]}')
+
           COMMAND_ID=$(aws ssm send-command \
             --instance-ids "$EC2_INSTANCE_ID" \
             --document-name "AWS-RunShellScript" \
-            --parameters "commands=sudo aws s3 cp s3://${S3_BUCKET}/releases/app.jar /opt/myapp/app.jar,sudo systemctl restart myapp,sudo systemctl is-active myapp" \
+            --parameters "$PARAMETERS" \
             --query "Command.CommandId" \
             --output text)
 
